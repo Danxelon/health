@@ -296,7 +296,7 @@ function LoginPromptModal() {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { t, lang } = useAppShell();
-  const { isLoggedIn, user, logout, requireAuth } = useAuth();
+  const { isLoggedIn, user, isAdmin, isDoctor, logout, requireAuth } = useAuth();
   const { pathname } = useLocation();
   const isDark = useResolvedDark();
   const logoSrc = isDark ? "/logo-dark.png?v=2" : "/logo-light.png?v=2";
@@ -630,7 +630,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               {/* Auth Controls */}
               {isLoggedIn ? (
                 <div className="hidden sm:flex items-center gap-1.5">
-                  {user?.role === "admin" && (
+                  {isAdmin && (
                     <Link
                       to="/admin"
                       className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30 px-3 py-1.5 text-xs font-bold hover:bg-amber-500/20 transition-colors shadow-2xs whitespace-nowrap"
@@ -641,7 +641,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       <span className="md:hidden">{lang === "bn" ? "অ্যাডমিন" : "Admin"}</span>
                     </Link>
                   )}
-                  {user?.role === "doctor" && (
+                  {isDoctor && (
                     <Link
                       to="/articles/new"
                       className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 px-3 py-1.5 text-xs font-bold hover:bg-emerald-500/20 transition-colors shadow-2xs whitespace-nowrap"

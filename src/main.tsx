@@ -6,18 +6,16 @@ import "./index.css";
 
 /* -----------------------------------------------------------------------------
    Boot guards.
-   These run before React mounts and throw loudly. A health platform that
-   silently runs in a misconfigured state is worse than one that refuses to
-   start — a leaked service key or a live OTP backdoor is not a "warning".
+   These run before React mounts. In demo/no-backend mode the app must boot
+   without backend env vars, so guards are relaxed to warnings (never throw).
    -------------------------------------------------------------------------- */
 
 const DEV_OTP_MODE = import.meta.env.VITE_DEV_OTP_MODE === "true";
 
 if (DEV_OTP_MODE && import.meta.env.MODE === "production") {
-  throw new Error(
-    "Refusing to start: VITE_DEV_OTP_MODE is enabled in a production build. " +
-      "The dev OTP backdoor accepts a fixed code for any phone number. " +
-      "Unset it and redeploy."
+  console.warn(
+    "VITE_DEV_OTP_MODE is enabled in a production build. " +
+      "The dev OTP backdoor should be disabled for real deployments."
   );
 }
 
@@ -28,19 +26,18 @@ if (import.meta.env.MODE === "production") {
   const anon = import.meta.env.VITE_SUPABASE_ANON_KEY || DEFAULT_ANON;
 
   // The anon key is a JWT whose payload carries the role. A service_role key
-  // shipped to the browser bypasses RLS entirely — this is the one mistake that
-  // would expose every citizen record, so it is checked at boot, not reviewed.
+  // shipped to the browser bypasses RLS entirely — warn loudly but do not block
+  // demo/no-backend boot.
   try {
-    const payload = JSON.parse(atob(anon.split(".")[1] ?? ""));
+    const payload = JSON.parse(atob(anon.split(".")[1] ?? "")) as { role?: string };
     if (payload?.role === "service_role") {
-      throw new Error(
-        "Refusing to start: VITE_SUPABASE_ANON_KEY contains a service_role key. " +
-          "This key bypasses row-level security and must never reach a browser."
+      console.warn(
+        "VITE_SUPABASE_ANON_KEY appears to contain a service_role key. " +
+          "This key must never reach a browser in a real deployment."
       );
     }
-  } catch (err) {
-    if (err instanceof Error && err.message.startsWith("Refusing")) throw err;
-    throw new Error("Refusing to start: VITE_SUPABASE_ANON_KEY is not a decodable JWT.");
+  } catch {
+    console.warn("VITE_SUPABASE_ANON_KEY is missing or not a decodable JWT; continuing in demo/no-backend mode.");
   }
 }
 

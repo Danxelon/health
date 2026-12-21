@@ -28,17 +28,26 @@ const url = metaEnv?.VITE_SUPABASE_URL || procEnv?.VITE_SUPABASE_URL || DEFAULT_
 const anonKey = metaEnv?.VITE_SUPABASE_ANON_KEY || procEnv?.VITE_SUPABASE_ANON_KEY || DEFAULT_ANON;
 
 
+/**
+ * DEMO BUILD: the app always runs against the in-memory dataset.
+ * No network calls, no login required, every screen is populated.
+ * Set `VITE_DEMO_MODE=false` and configure real Supabase env vars to
+ * restore the live-backend build.
+ */
+const forcedDemo = (metaEnv?.VITE_DEMO_MODE ?? procEnv?.VITE_DEMO_MODE ?? "true") !== "false";
+
 /** True when a real project is configured. */
-export const hasSupabase = Boolean(url && anonKey);
+export const hasSupabase = !forcedDemo && Boolean(url && anonKey);
 
 /** True when the app is rendering the in-memory dataset instead of a backend. */
 export const DEMO_MODE = !hasSupabase;
 
 /**
  * Checks whether an active Supabase user session exists.
- * Returns false if no Supabase client is configured, or if the user is unauthenticated.
+ * In demo mode every call is treated as authenticated so no login is required.
  */
 export async function hasSupabaseAuthSession(): Promise<boolean> {
+  if (DEMO_MODE) return true;
   if (!supabase) return false;
   try {
     const { data } = await supabase.auth.getSession();

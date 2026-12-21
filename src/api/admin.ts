@@ -1,13 +1,19 @@
 /**
- * Admin data — live database source for the Admin Control Center.
+ * Admin data — source for the Admin Control Center.
  *
- * Every function reads a real Supabase table and maps rows onto the
- * Admin.tsx view-models. All functions throw on transport/RLS errors so
- * the caller can fall back to the bundled INITIAL_* demo arrays — the UI
- * is never blank, and a "Live DB" badge tells which source is showing.
+ * Live: every function reads a real Supabase table and maps rows onto the
+ * Admin.tsx view-models, throwing on transport/RLS errors so the caller can
+ * react to a failed load.
+ *
+ * Demo: rows are built from the bundled deterministic demo dataset (and the
+ * shared in-memory article/bulletin stores), so every queue is non-empty even
+ * with no backend configured.
  */
 
-import { supabase } from "@/lib/supabase.ts";
+import { demoArticleSnapshot } from "@/api/articles.ts";
+import { demoNationalUpdatesSnapshot } from "@/api/health-updates.ts";
+import { DEMO_DOCTORS } from "@/lib/demo-data.ts";
+import { DEMO_MODE, supabase } from "@/lib/supabase.ts";
 
 export interface AdminDoctorRow {
   id: string;
@@ -95,11 +101,137 @@ function fmtDate(v: unknown): string {
   }
 }
 
+function fmtDateBn(v: unknown): string {
+  if (!v) return "";
+  try {
+    return new Date(v as string).toLocaleDateString("bn-BD", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  } catch {
+    return String(v);
+  }
+}
+
+/** Realistic complaint queue for the no-backend demo (no complaints seed exists). */
+const DEMO_ADMIN_COMPLAINTS: readonly AdminComplaintRow[] = (() => {
+  const ago = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const due = (hours: number): string => new Date(Date.now() + hours * 3_600_000).toISOString();
+  return [
+    {
+      id: "demo-cmp-1",
+      ticketNo: "JR-DEMO01",
+      subject: "Scheduled consultation was not honoured",
+      subjectBn: "নির্ধারিত পরামর্শে ডাক্তার উপস্থিত ছিলেন না",
+      targetType: "doctor",
+      targetName: DEMO_DOCTORS[0]?.full_name ?? "Dr. Mohammad Abdur Rahman",
+      severity: 2,
+      status: "open",
+      slaClock: fmtDate(due(48)),
+      slaClockBn: fmtDateBn(due(48)),
+      slaClockEn: fmtDate(due(48)),
+      slaHours: 72,
+      submittedBy: "Demo citizen",
+      submittedAt: fmtDate(ago(6)),
+      submittedAtBn: fmtDateBn(ago(6)),
+      description: "Appointment was confirmed, but the doctor did not join the consultation call.",
+      descriptionBn: "অ্যাপয়েন্টমেন্ট নিশ্চিত হয়েছিল, কিন্তু ডাক্তার পরামর্শ কলে যোগ দেননি।",
+    },
+    {
+      id: "demo-cmp-2",
+      ticketNo: "JR-DEMO02",
+      subject: "Blood bank phone number not answering",
+      subjectBn: "ব্লাড ব্যাংকের ফোন নম্বরে কেউ উত্তর দিচ্ছেন না",
+      targetType: "blood_bank",
+      targetName: "Sandhani Blood Bank",
+      severity: 1,
+      status: "in_review",
+      slaClock: fmtDate(due(12)),
+      slaClockBn: fmtDateBn(due(12)),
+      slaClockEn: fmtDate(due(12)),
+      slaHours: 24,
+      submittedBy: "Demo citizen",
+      submittedAt: fmtDate(ago(11)),
+      submittedAtBn: fmtDateBn(ago(11)),
+      description: "Urgent O- request; the listed blood bank contact was unreachable for hours.",
+      descriptionBn: "জরুরি O- রক্তের অনুরোধ; ব্লাড ব্যাংকের নম্বরে ঘণ্টার পর ঘণ্টা কেউ উত্তর দেননি।",
+    },
+    {
+      id: "demo-cmp-3",
+      ticketNo: "JR-DEMO03",
+      subject: "Article contains an outdated dosage note",
+      subjectBn: "প্রবন্ধে পুরনো ডোজ তথ্য রয়েছে",
+      targetType: "platform",
+      targetName: "Article moderation",
+      severity: 3,
+      status: "resolved",
+      slaClock: fmtDate(due(120)),
+      slaClockBn: fmtDateBn(due(120)),
+      slaClockEn: fmtDate(due(120)),
+      slaHours: 168,
+      submittedBy: "Demo reviewer",
+      submittedAt: fmtDate(ago(52)),
+      submittedAtBn: fmtDateBn(ago(52)),
+      description: "Reported a stale dosage line; editorial team corrected the article.",
+      descriptionBn: "পুরনো ডোজের তথ্য রিপোর্ট করা হয়; সম্পাদকীয় দল প্রবন্ধটি সংশোধন করেছে।",
+    },
+    {
+      id: "demo-cmp-4",
+      ticketNo: "JR-DEMO04",
+      subject: "Donor profile marked unavailable incorrectly",
+      subjectBn: "দাতার প্রোফাইল ভুল করে অনুপলব্ধ দেখানো হচ্ছে",
+      targetType: "donor",
+      targetName: "Demo donor",
+      severity: 2,
+      status: "open",
+      slaClock: fmtDate(due(60)),
+      slaClockBn: fmtDateBn(due(60)),
+      slaClockEn: fmtDate(due(60)),
+      slaHours: 72,
+      submittedBy: "Demo citizen",
+      submittedAt: fmtDate(ago(3)),
+      submittedAtBn: fmtDateBn(ago(3)),
+      description: "A verified donor appears unavailable even after updating their status.",
+      descriptionBn: "স্ট্যাটাস আপডেটের পরেও একজন যাচাইকৃত দাতা অনুপলব্ধ দেখাচ্ছেন।",
+    },
+  ];
+})();
+
 /** Doctors queue: doctors + bilingual profile names + specialty names. */
 export async function fetchAdminDoctors(): Promise<{
   pending: AdminDoctorRow[];
   verified: AdminDoctorRow[];
 }> {
+  if (DEMO_MODE) {
+    const rows: AdminDoctorRow[] = DEMO_DOCTORS.map((d, i) => {
+      const status: AdminDoctorRow["status"] =
+        i < 2 ? "pending" : i === 2 ? "rejected" : i % 11 === 0 ? "pending" : "verified";
+      const appliedAt = new Date(Date.now() - ((i % 30) + 1) * 86_400_000).toISOString();
+      return {
+        id: d.user_id,
+        name: d.full_name,
+        nameBn: d.full_name_bn,
+        bmdc: d.bmdc_reg_no ?? "BMDC-pending",
+        specialty: d.specialty_en ?? "General Medicine",
+        specialtyBn: d.specialty_bn ?? "সাধারণ মেডিসিন",
+        degrees: d.degrees ?? "MBBS",
+        hospital: d.practice_address ?? "",
+        experience: d.experience_years ?? 0,
+        phone: d.phone ?? "",
+        appliedAt: fmtDate(appliedAt),
+        appliedAtBn: fmtDateBn(appliedAt),
+        status,
+        dateOfBirth: d.date_of_birth,
+        age: d.age,
+      };
+    });
+    return {
+      pending: rows.filter((d) => d.status !== "verified"),
+      verified: rows.filter((d) => d.status === "verified"),
+    };
+  }
+
   if (!supabase) throw new Error("no-backend");
   const { data, error } = await supabase
     .from("doctors")
@@ -149,6 +281,23 @@ export async function fetchAdminDoctors(): Promise<{
 
 /** National bulletins straight from national_updates. */
 export async function fetchAdminUpdates(): Promise<AdminUpdateRow[]> {
+  if (DEMO_MODE) {
+    return demoNationalUpdatesSnapshot()
+      .sort((a, b) => (a.effective_from < b.effective_from ? 1 : -1))
+      .map((u) => ({
+        id: u.id,
+        title: u.title,
+        titleBn: u.title_bn ?? u.title,
+        body: u.body ?? "",
+        bodyBn: u.body_bn ?? u.body ?? "",
+        kind: u.kind,
+        source: u.source ?? "DGHS",
+        effectiveFrom: fmtDate(u.effective_from),
+        effectiveFromBn: fmtDateBn(u.effective_from),
+        expiresAt: u.expires_at ? fmtDate(u.expires_at) : "",
+      }));
+  }
+
   if (!supabase) throw new Error("no-backend");
   const { data, error } = await supabase
     .from("national_updates")
@@ -175,6 +324,27 @@ export async function fetchAdminUpdates(): Promise<AdminUpdateRow[]> {
 
 /** Moderation queue: published articles + verified author names. */
 export async function fetchAdminArticles(): Promise<AdminArticleRow[]> {
+  if (DEMO_MODE) {
+    return demoArticleSnapshot()
+      .sort((a, b) => ((a.published_at ?? "") < (b.published_at ?? "") ? 1 : -1))
+      .map((a) => ({
+        id: a.id,
+        title: a.title,
+        titleBn: a.title_bn ?? a.title,
+        excerpt: a.excerpt ?? "",
+        excerptBn: a.excerpt_bn ?? a.excerpt ?? "",
+        doctorName: a.author_name ?? "Verified Doctor",
+        doctorNameBn: a.author_name_bn ?? a.author_name ?? "",
+        bmdc: a.bmdc_reg_no ?? a.author_bmdc ?? "",
+        specialty: a.specialty_en ?? "",
+        specialtyBn: a.specialty_bn ?? "",
+        publishedAt: fmtDate(a.published_at),
+        publishedAtBn: fmtDateBn(a.published_at),
+        views: a.view_count,
+        status: a.flagged_review ? "flagged" : "published",
+      }));
+  }
+
   if (!supabase) throw new Error("no-backend");
   const { data, error } = await supabase
     .from("articles")
@@ -219,6 +389,10 @@ export async function fetchAdminArticles(): Promise<AdminArticleRow[]> {
 
 /** Complaints queue for the SLA monitor. */
 export async function fetchAdminComplaints(): Promise<AdminComplaintRow[]> {
+  if (DEMO_MODE) {
+    return DEMO_ADMIN_COMPLAINTS.map((c) => ({ ...c }));
+  }
+
   if (!supabase) throw new Error("no-backend");
   const { data, error } = await supabase
     .from("complaints")
