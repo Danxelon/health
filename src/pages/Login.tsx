@@ -29,8 +29,6 @@ import {
   RotateCw,
   ShieldCheck,
   Smartphone,
-  Sparkles,
-  Stethoscope,
 } from "lucide-react";
 
 import { useAppShell } from "@/state/app-shell.tsx";
@@ -78,18 +76,6 @@ const COPY = {
   passwordLabel: {
     bn: "পাসওয়ার্ড",
     en: "Password",
-  },
-  quickFillTitle: {
-    bn: "সংরক্ষিত স্টাফ অ্যাকাউন্ট:",
-    en: "Seeded staff accounts:",
-  },
-  demoAdmin: {
-    bn: "Demo Admin",
-    en: "Demo Admin",
-  },
-  demoDoctor: {
-    bn: "Demo Doctor",
-    en: "Demo Doctor",
   },
   signIn: {
     bn: "সাইন ইন করুন",
@@ -245,18 +231,6 @@ export default function Login() {
     setOtpIssue(null);
     setProvisionError(null);
     setRequested(true);
-  };
-
-  const fillDemoAdmin = () => {
-    setEmail("showystore2026@gmail.com");
-    setPassword("iloveyou");
-    setCredError(null);
-  };
-
-  const fillDemoDoctor = () => {
-    setEmail("dr.rahman@health.gov.bd");
-    setPassword("Doctor2026!");
-    setCredError(null);
   };
 
   const handleCredentialSubmit = async (e?: React.FormEvent) => {
@@ -597,34 +571,14 @@ export default function Login() {
               className="reveal-init"
             >
               <div className="rounded-2xl border border-line bg-surface p-6 sm:p-8">
-                {/* Pre-filled / Quick-fill Hint Badges */}
-                <div className="mb-6 rounded-xl border border-line bg-elevated/70 p-4">
-                  <div className="flex items-center gap-2 text-xs font-bold text-ink">
-                    <Sparkles className="h-3.5 w-3.5 text-brand" strokeWidth={2.2} aria-hidden="true" />
-                    <span>{COPY.quickFillTitle[lang]}</span>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={fillDemoAdmin}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs transition-all hover:border-brand hover:text-brand cursor-pointer"
-                      title="Quick fill showystore2026@gmail.com / iloveyou"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5 text-blood-deep" strokeWidth={2} aria-hidden="true" />
-                      <span>{COPY.demoAdmin[lang]}</span>
-                      <span className="text-[11px] text-muted font-normal">(showystore2026@gmail.com)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={fillDemoDoctor}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs transition-all hover:border-brand hover:text-brand cursor-pointer"
-                      title="Quick fill dr.rahman@health.gov.bd / Doctor2026!"
-                    >
-                      <Stethoscope className="h-3.5 w-3.5 text-success" strokeWidth={2} aria-hidden="true" />
-                      <span>{COPY.demoDoctor[lang]}</span>
-                      <span className="text-[11px] text-muted font-normal">(dr.rahman@health.gov.bd)</span>
-                    </button>
-                  </div>
+                {/* Institutional Portal Notice */}
+                <div className="mb-6 rounded-xl border border-line bg-elevated/70 p-4 flex items-center gap-2.5 text-xs text-muted">
+                  <ShieldCheck className="h-4 w-4 text-brand shrink-0" strokeWidth={2} aria-hidden="true" />
+                  <span>
+                    {lang === "bn"
+                      ? "অনুমোদিত স্বাস্থ্য অধিদপ্তর কর্মকর্তা ও বিএমডিসি নিবন্ধিত চিকিৎসকগণ আপনার প্রাতিষ্ঠানিক ইমেইল ও পাসওয়ার্ড দিয়ে সাইন ইন করুন।"
+                      : "Authorized health officials and BMDC-registered doctors: sign in with your institutional email and password."}
+                  </span>
                 </div>
 
                 {/* Form fields */}

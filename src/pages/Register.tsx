@@ -5,16 +5,16 @@
  * keys collected here, followed by basic details and an OTP step.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, ShieldCheck, Smartphone } from "lucide-react";
 
 import { useAppShell } from "@/state/app-shell.tsx";
 import { useAuth } from "@/state/auth-context.tsx";
 import { registerCitizenProfile } from "@/api/registration.ts";
+import { fetchUpazilas, type RefUpazila } from "@/api/reference.ts";
 import { acceptableDonorsFor, isRareGroup } from "@/domain/blood.ts";
 import { nidIssue, normalisePhoneBD } from "@/domain/profile.ts";
-import { DEMO_UPAZILAS, districtsOf, upazilasOf } from "@/lib/demo-data.ts";
 import { BLOOD_GROUPS, type BloodGroup } from "@/domain/types.ts";
 
 type Step = 1 | 2 | 3;
@@ -51,14 +51,39 @@ export default function Register() {
   const [otp, setOtp] = useState("");
   const [otpError, setOtpError] = useState<string | null>(null);
 
+  const [upazilaList, setUpazilaList] = useState<RefUpazila[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpazilas()
+      .then((rows) => {
+        if (active) setUpazilaList(rows);
+      })
+      .catch(() => {
+        /* keep empty */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const issue = nidTouched ? nidIssue(nid) : null;
   const phoneOk = phone.length === 0 || normalisePhoneBD(phone) !== null;
   const divisions = useMemo(
-    () => [...new Set(DEMO_UPAZILAS.map((u) => u.division_en))].sort(),
-    []
+    () => [...new Set(upazilaList.map((u) => u.division_en).filter(Boolean))].sort(),
+    [upazilaList]
   );
-  const districts = division === "" ? [] : districtsOf(division);
-  const upazilas = district === "" ? [] : upazilasOf(district);
+  const districts = useMemo(
+    () =>
+      division === ""
+        ? []
+        : [...new Set(upazilaList.filter((u) => u.division_en === division).map((u) => u.district_en).filter(Boolean))].sort(),
+    [division, upazilaList]
+  );
+  const upazilas = useMemo(
+    () => (district === "" ? [] : upazilaList.filter((u) => u.district_en === district)),
+    [district, upazilaList]
+  );
 
   const step1Ok = nidIssue(nid) === null && phoneOk && dob.length === 10 && !issue;
   const step2Ok = bloodGroup !== null && upazila !== null && fullName.trim().length > 0;

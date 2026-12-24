@@ -47,6 +47,7 @@ import {
   fetchAdminDoctors,
   fetchAdminUpdates,
 } from "@/api/admin.ts";
+import { deleteNationalUpdate, publishNationalUpdate } from "@/api/health-updates.ts";
 import { supabase } from "@/lib/supabase.ts";
 
 interface PendingDoctor {
@@ -307,11 +308,29 @@ export default function Admin() {
     );
   }
 
-  // --- Handlers ---
+  // --- Handlers (live Supabase persistence with rollback on failure) ---
   // Tab 1: Doctor Verification
   const handleApproveDoctor = async (id: string) => {
     const doc = pendingDoctors.find((d) => d.id === id);
     if (!doc) return;
+    if (!supabase) {
+      showToast(lang === "bn" ? "ডাটাবেস সংযোগ নেই।" : "No database connection.");
+      return;
+    }
+
+    const { error } = await supabase
+      .from("doctors")
+      .update({ verification: "verified", verified_at: new Date().toISOString() })
+      .eq("user_id", id);
+
+    if (error) {
+      showToast(
+        lang === "bn"
+          ? `অনুমোদন সংরক্ষণ ব্যর্থ হয়েছে: ${error.message}`
+          : `Failed to verify doctor: ${error.message}`
+      );
+      return;
+    }
 
     setPendingDoctors((prev) => prev.filter((d) => d.id !== id));
     setVerifiedDoctors((prev) => [
@@ -328,16 +347,31 @@ export default function Admin() {
         ? `${doc.nameBn} সফলভাবে অনুমোদিত হয়েছেন!`
         : `${doc.name} has been successfully verified and approved!`
     );
-    // Best-effort DB persistence — never blocks the local update/toast above.
-    try {
-      await supabase?.from("doctors").update({ verification: "verified" }).eq("user_id", id);
-    } catch {
-      /* keep demo/local state on DB failure */
-    }
   };
 
   const handleRejectDoctor = async (id: string) => {
+    if (!supabase) {
+      showToast(lang === "bn" ? "ডাটাবেস সংযোগ নেই।" : "No database connection.");
+      return;
+    }
     const pendingDoc = pendingDoctors.find((d) => d.id === id);
+    const verifiedDoc = verifiedDoctors.find((d) => d.id === id);
+    if (!pendingDoc && !verifiedDoc) return;
+
+    const { error } = await supabase
+      .from("doctors")
+      .update({ verification: "rejected" })
+      .eq("user_id", id);
+
+    if (error) {
+      showToast(
+        lang === "bn"
+          ? `প্রত্যাখ্যান সংরক্ষণ ব্যর্থ হয়েছে: ${error.message}`
+          : `Failed to reject doctor: ${error.message}`
+      );
+      return;
+    }
+
     if (pendingDoc) {
       setPendingDoctors((prev) =>
         prev.map((d) => (d.id === id ? { ...d, status: "rejected" } : d))
@@ -347,15 +381,9 @@ export default function Admin() {
           ? `${pendingDoc.nameBn}-এর নিবন্ধন আবেদন প্রত্যাখ্যাত হয়েছে।`
           : `Registration application for ${pendingDoc.name} has been rejected.`
       );
-      try {
-        await supabase?.from("doctors").update({ verification: "rejected" }).eq("user_id", id);
-      } catch {
-        /* keep demo/local state on DB failure */
-      }
       return;
     }
 
-    const verifiedDoc = verifiedDoctors.find((d) => d.id === id);
     if (verifiedDoc) {
       setVerifiedDoctors((prev) => prev.filter((d) => d.id !== id));
       setPendingDoctors((prev) => [
@@ -367,16 +395,11 @@ export default function Admin() {
           ? `${verifiedDoc.nameBn}-এর অনুমোদন প্রত্যাহার করা হয়েছে।`
           : `Verification for ${verifiedDoc.name} has been revoked.`
       );
-      try {
-        await supabase?.from("doctors").update({ verification: "rejected" }).eq("user_id", id);
-      } catch {
-        /* keep demo/local state on DB failure */
-      }
     }
   };
 
   // Tab 2: Health Bulletins
-  const handlePublishBulletin = (e: React.FormEvent) => {
+  const handlePublishBulletin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() && !newTitleBn.trim()) return;
 
@@ -384,83 +407,162 @@ export default function Admin() {
     const finalTitleEn = newTitle.trim() || newTitleBn.trim();
     const finalBodyBn = newBodyBn.trim() || newBody.trim();
     const finalBodyEn = newBody.trim() || newBodyBn.trim();
+    const effectiveFromIso = new Date().toISOString();
+    const expiresAtIso = newExpiresAt ? new Date(`${newExpiresAt}T23:59:59Z`).toISOString() : null;
 
-    const created: AdminHealthUpdate = {
-      id: `upd-${Date.now()}`,
-      title: finalTitleEn,
-      titleBn: finalTitleBn,
-      body: finalBodyEn,
-      bodyBn: finalBodyBn,
-      kind: newKind,
-      source: newSource,
-      effectiveFrom: "Active Just Now",
-      effectiveFromBn: "সক্রিয় (এইমাত্র)",
-      expiresAt: newExpiresAt || "2026-12-31",
-    };
+    try {
+      const saved = await publishNationalUpdate({
+        title: finalTitleEn,
+        title_bn: finalTitleBn,
+        body: finalBodyEn,
+        body_bn: finalBodyBn,
+        kind: newKind,
+        source: newSource,
+        effective_from: effectiveFromIso,
+        expires_at: expiresAtIso,
+      });
 
-    setUpdates((prev) => [created, ...prev]);
-    setNewTitle("");
-    setNewTitleBn("");
-    setNewBody("");
-    setNewBodyBn("");
-    showToast(
-      lang === "bn"
-        ? "জাতীয় স্বাস্থ্য বুলেটিন তাৎক্ষণিকভাবে প্রকাশিত হয়েছে!"
-        : "National health bulletin published immediately!"
-    );
+      const created: AdminHealthUpdate = {
+        id: saved.id,
+        title: saved.title,
+        titleBn: saved.title_bn ?? saved.title,
+        body: saved.body ?? "",
+        bodyBn: saved.body_bn ?? saved.body ?? "",
+        kind: saved.kind,
+        source: saved.source ?? newSource,
+        effectiveFrom: new Date(saved.effective_from).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }),
+        effectiveFromBn: new Date(saved.effective_from).toLocaleDateString("bn-BD", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }),
+        expiresAt: saved.expires_at
+          ? new Date(saved.expires_at).toLocaleDateString("en-GB", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })
+          : "",
+      };
+
+      setUpdates((prev) => [created, ...prev]);
+      setNewTitle("");
+      setNewTitleBn("");
+      setNewBody("");
+      setNewBodyBn("");
+      showToast(
+        lang === "bn"
+          ? "জাতীয় স্বাস্থ্য বুলেটিন ডাটাবেসে প্রকাশিত হয়েছে!"
+          : "National health bulletin published to database!"
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Publish failed";
+      showToast(
+        lang === "bn"
+          ? `বুলেটিন প্রকাশ ব্যর্থ হয়েছে: ${msg}`
+          : `Failed to publish bulletin: ${msg}`
+      );
+    }
   };
 
-  const handleDeleteBulletin = (id: string) => {
+  const handleDeleteBulletin = async (id: string) => {
     const item = updates.find((u) => u.id === id);
-    setUpdates((prev) => prev.filter((u) => u.id !== id));
-    showToast(
-      lang === "bn"
-        ? `বুলেটিন "${item ? item.titleBn : ""}" মুছে ফেলা হয়েছে।`
-        : `Bulletin "${item ? item.title : ""}" has been deleted.`
-    );
+    try {
+      await deleteNationalUpdate(id);
+      setUpdates((prev) => prev.filter((u) => u.id !== id));
+      showToast(
+        lang === "bn"
+          ? `বুলেটিন "${item ? item.titleBn : ""}" মুছে ফেলা হয়েছে।`
+          : `Bulletin "${item ? item.title : ""}" has been deleted.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Delete failed";
+      showToast(
+        lang === "bn"
+          ? `বুলেটিন মুছতে ব্যর্থ: ${msg}`
+          : `Failed to delete bulletin: ${msg}`
+      );
+    }
   };
 
   // Tab 3: Articles Moderation
-  const handleToggleFlagArticle = (id: string) => {
+  const handleToggleFlagArticle = async (id: string) => {
+    const target = articles.find((a) => a.id === id);
+    if (!target || !supabase) return;
+    const newStatus = target.status === "published" ? "flagged" : "published";
+    const dbUpdate =
+      newStatus === "flagged"
+        ? { flagged_review: true }
+        : { flagged_review: false, status: "published", published_at: new Date().toISOString() };
+
+    const { error } = await supabase.from("articles").update(dbUpdate).eq("id", id);
+    if (error) {
+      showToast(
+        lang === "bn"
+          ? `আর্টিকেল আপডেট ব্যর্থ: ${error.message}`
+          : `Failed to update article: ${error.message}`
+      );
+      return;
+    }
+
     setArticles((prev) =>
-      prev.map((a) => {
-        if (a.id === id) {
-          const newStatus = a.status === "published" ? "flagged" : "published";
-          showToast(
-            newStatus === "flagged"
-              ? (lang === "bn"
-                  ? "আর্টিকেলটি পাবলিক ফিড থেকে সাময়িক স্থগিত করা হয়েছে।"
-                  : "Article temporarily flagged and hidden from public feed.")
-              : (lang === "bn"
-                  ? "আর্টিকেলটি পুনরায় অনুমোদিত ও প্রকাশিত হয়েছে।"
-                  : "Article unflagged and restored to public feed.")
-          );
-          return { ...a, status: newStatus };
-        }
-        return a;
-      })
+      prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
+    );
+    showToast(
+      newStatus === "flagged"
+        ? (lang === "bn"
+            ? "আর্টিকেলটি পর্যালোচনার জন্য চিহ্নিত করা হয়েছে।"
+            : "Article flagged for review.")
+        : (lang === "bn"
+            ? "আর্টিকেলটি পুনরায় অনুমোদিত ও প্রকাশিত হয়েছে।"
+            : "Article approved and published to public feed.")
     );
   };
 
   // Tab 4: Complaints Resolution
-  const handleResolveComplaint = (id: string) => {
-    setComplaints((prev) =>
-      prev.map((c) => {
-        if (c.id === id) {
-          showToast(
-            lang === "bn"
-              ? `অভিযোগ #${c.ticketNo} সফলভাবে সমাধান হিসেবে নিশ্চিত করা হয়েছে।`
-              : `Complaint #${c.ticketNo} resolution confirmed successfully.`
-          );
-          return {
-            ...c,
-            status: "resolved",
-            resolutionNote: "Official administrative investigation concluded and citizen grievance resolved.",
-            resolutionNoteBn: "সরকারি প্রশাসনিক তদন্ত সম্পন্ন ও নাগরিক অভিযোগ নিষ্পত্তি করা হয়েছে।",
-          };
-        }
-        return c;
+  const handleResolveComplaint = async (id: string) => {
+    const target = complaints.find((c) => c.id === id);
+    if (!target || !supabase) return;
+
+    const note = "Official administrative investigation concluded and citizen grievance resolved.";
+    const { error } = await supabase
+      .from("complaints")
+      .update({
+        status: "resolved",
+        resolution_note: note,
+        resolved_at: new Date().toISOString(),
       })
+      .eq("id", id);
+
+    if (error) {
+      showToast(
+        lang === "bn"
+          ? `অভিযোগ সমাধান সংরক্ষণ ব্যর্থ: ${error.message}`
+          : `Failed to resolve complaint: ${error.message}`
+      );
+      return;
+    }
+
+    setComplaints((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              status: "resolved",
+              resolutionNote: note,
+              resolutionNoteBn: "সরকারি প্রশাসনিক তদন্ত সম্পন্ন ও নাগরিক অভিযোগ নিষ্পত্তি করা হয়েছে।",
+            }
+          : c
+      )
+    );
+    showToast(
+      lang === "bn"
+        ? `অভিযোগ #${target.ticketNo} সফলভাবে সমাধান হিসেবে নিশ্চিত করা হয়েছে।`
+        : `Complaint #${target.ticketNo} resolution saved to database.`
     );
   };
 
@@ -483,8 +585,6 @@ export default function Admin() {
       d.nameBn.includes(doctorSearch) ||
       d.bmdc.toLowerCase().includes(doctorSearch.toLowerCase()) ||
       d.specialty.toLowerCase().includes(doctorSearch.toLowerCase()) ||
-      d.specialtyBn.includes(doctorSearch) ||
-      d.degrees.toLowerCase().includes(doctorSearch.toLowerCase()) ||
       d.hospital.toLowerCase().includes(doctorSearch.toLowerCase())
   );
 
@@ -496,8 +596,6 @@ export default function Admin() {
       (a.excerptBn ? a.excerptBn.includes(articleSearch) : false) ||
       a.doctorName.toLowerCase().includes(articleSearch.toLowerCase()) ||
       (a.doctorNameBn ? a.doctorNameBn.includes(articleSearch) : false) ||
-      a.specialty.toLowerCase().includes(articleSearch.toLowerCase()) ||
-      (a.specialtyBn ? a.specialtyBn.includes(articleSearch) : false) ||
       a.bmdc.toLowerCase().includes(articleSearch.toLowerCase())
   );
 

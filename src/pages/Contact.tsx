@@ -37,7 +37,9 @@ import { ArrowRight, CheckCircle2, Clock, Mail, MapPin, Phone, Send } from "luci
 
 import { useAppShell } from "@/state/app-shell.tsx";
 import { SectionHeader } from "@/components/ui.tsx";
+import { fileComplaint } from "@/api/complaints.ts";
 import { isValidPhoneBD } from "@/domain/profile.ts";
+import { DomainError } from "@/domain/types.ts";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -117,12 +119,6 @@ type Errors = { name?: string; contact?: string; message?: string };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** A local reference for the acknowledgement. No backend is involved yet. */
-function makeTicket(): string {
-  const serial = Math.floor(1000 + Math.random() * 9000);
-  return `JR-${new Date().getFullYear()}-${serial}`;
-}
-
 export default function Contact() {
   const { t, lang } = useAppShell();
 
@@ -134,6 +130,7 @@ export default function Contact() {
   const [errors, setErrors] = useState<Errors | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [sending, setSending] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [ticket, setTicket] = useState<string | null>(null);
 
   const c = (key: keyof typeof COPY): string => COPY[key][lang];
@@ -181,9 +178,10 @@ export default function Contact() {
     return next;
   }
 
-  function onSubmit(event: FormEvent<HTMLFormElement>): void {
+  async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setAttempted(true);
+    setApiError(null);
 
     const found = validate();
     if (Object.keys(found).length > 0) {
@@ -193,12 +191,26 @@ export default function Contact() {
 
     setErrors(null);
     setSending(true);
-    // The live path is not wired yet; the local success state stands in for
-    // the contact RPC a real build would call from here.
-    window.setTimeout(() => {
-      setTicket(makeTicket());
+    try {
+      const saved = await fileComplaint({
+        target_type: "platform",
+        target_id: null,
+        subject: `Contact message from ${name.trim()}`,
+        description: `Name: ${name.trim()}\nContact: ${contact.trim()}\n\n${message.trim()}`,
+        severity: 3,
+      });
+      setTicket(saved.ticket_no);
+    } catch (err) {
+      setApiError(
+        err instanceof DomainError
+          ? err.bilingual[lang]
+          : lang === "bn"
+            ? "বার্তা পাঠাতে অনুগ্রহ করে লগ ইন করুন অথবা হেল্পলাইন ১৬২৬৩-এ কল করুন।"
+            : "Please sign in to submit a message, or call the 16263 helpline directly."
+      );
+    } finally {
       setSending(false);
-    }, 450);
+    }
   }
 
   function resetForm(): void {
@@ -207,6 +219,7 @@ export default function Contact() {
     setMessage("");
     setErrors(null);
     setAttempted(false);
+    setApiError(null);
     setTicket(null);
   }
 
@@ -299,6 +312,15 @@ export default function Contact() {
                     className="rounded-2xl border border-blood-soft bg-blood-soft/60 px-4 py-3 text-sm text-blood-deep"
                   >
                     {c("errorSummary")}
+                  </div>
+                )}
+
+                {apiError && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-blood-soft bg-blood-soft/60 px-4 py-3 text-sm text-blood-deep"
+                  >
+                    {apiError}
                   </div>
                 )}
 

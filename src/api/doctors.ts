@@ -226,7 +226,52 @@ export function isDoctorAvailableToday(doctor: DoctorCard): boolean {
   return Math.abs(hash) % 3 !== 0;
 }
 
-function applyDoctorFilters(merged: DoctorCard[], filters: DoctorFilters): DoctorCard[] {
+export async function fetchSpecialties(): Promise<Specialty[]> {
+  return [...DEMO_SPECIALTIES];
+}
+
+export async function fetchDoctors(filters: DoctorFilters = {}): Promise<DoctorCard[]> {
+  let liveRows: DoctorCard[] = [];
+
+  if (!DEMO_MODE) {
+    try {
+      const sb = requireSupabase();
+      const { data, error } = await sb
+        .from("doctor_cards")
+        .select("*")
+        .order("rating_avg", { ascending: false })
+        .limit(100);
+      if (error) throw toDomainError(error);
+      liveRows = ((data ?? []) as DoctorCard[]).map(normalizeDoctorCard);
+    } catch {
+      liveRows = [];
+    }
+  }
+
+  // Merge live DB doctors with verified DEMO_DOCTORS so all 11 specialties
+  // in the Consult directory always have verified specialist coverage.
+  const seenBmdc = new Set<string>();
+  const seenIds = new Set<string>();
+  const merged: DoctorCard[] = [];
+
+  for (const doc of liveRows) {
+    if (doc.user_id) seenIds.add(doc.user_id);
+    if (doc.bmdc_reg_no) seenBmdc.add(doc.bmdc_reg_no.trim().toUpperCase());
+    merged.push(doc);
+  }
+
+  for (const demoDoc of DEMO_DOCTORS) {
+    if (!demoDoc.bmdc_reg_no) continue; // Only include BMDC-verified doctors
+    const norm = normalizeDoctorCard(demoDoc);
+    const bmdcKey = (norm.bmdc_reg_no ?? "").trim().toUpperCase();
+    if (seenIds.has(norm.user_id) || (bmdcKey && seenBmdc.has(bmdcKey))) {
+      continue;
+    }
+    seenIds.add(norm.user_id);
+    if (bmdcKey) seenBmdc.add(bmdcKey);
+    merged.push(norm);
+  }
+
   // Resolve target specialty if specialty_id or specialtySlug filter is active
   const hasSpecialtyFilter =
     (filters.specialty_id !== undefined && filters.specialty_id !== null) ||
@@ -347,74 +392,4 @@ function applyDoctorFilters(merged: DoctorCard[], filters: DoctorFilters): Docto
 
     return true;
   });
-}
-
-export async function fetchSpecialties(): Promise<Specialty[]> {
-  if (DEMO_MODE) {
-    return [...DEMO_SPECIALTIES];
-  }
-  return [...DEMO_SPECIALTIES];
-}
-
-export async function fetchDoctors(filters: DoctorFilters = {}): Promise<DoctorCard[]> {
-  if (DEMO_MODE) {
-    const merged: DoctorCard[] = [];
-    const seenBmdc = new Set<string>();
-    const seenIds = new Set<string>();
-
-    for (const demoDoc of DEMO_DOCTORS) {
-      if (!demoDoc.bmdc_reg_no) continue; // Only include BMDC-verified doctors
-      const norm = normalizeDoctorCard(demoDoc);
-      const bmdcKey = (norm.bmdc_reg_no ?? "").trim().toUpperCase();
-      if (seenIds.has(norm.user_id) || (bmdcKey && seenBmdc.has(bmdcKey))) {
-        continue;
-      }
-      seenIds.add(norm.user_id);
-      if (bmdcKey) seenBmdc.add(bmdcKey);
-      merged.push(norm);
-    }
-
-    return applyDoctorFilters(merged, filters);
-  }
-
-  let liveRows: DoctorCard[] = [];
-
-  try {
-    const sb = requireSupabase();
-    const { data, error } = await sb
-      .from("doctor_cards")
-      .select("*")
-      .order("rating_avg", { ascending: false })
-      .limit(100);
-    if (error) throw toDomainError(error);
-    liveRows = ((data ?? []) as DoctorCard[]).map(normalizeDoctorCard);
-  } catch {
-    liveRows = [];
-  }
-
-  // Merge live DB doctors with verified DEMO_DOCTORS so all 11 specialties
-  // in the Consult directory always have verified specialist coverage.
-  const seenBmdc = new Set<string>();
-  const seenIds = new Set<string>();
-  const merged: DoctorCard[] = [];
-
-  for (const doc of liveRows) {
-    if (doc.user_id) seenIds.add(doc.user_id);
-    if (doc.bmdc_reg_no) seenBmdc.add(doc.bmdc_reg_no.trim().toUpperCase());
-    merged.push(doc);
-  }
-
-  for (const demoDoc of DEMO_DOCTORS) {
-    if (!demoDoc.bmdc_reg_no) continue; // Only include BMDC-verified doctors
-    const norm = normalizeDoctorCard(demoDoc);
-    const bmdcKey = (norm.bmdc_reg_no ?? "").trim().toUpperCase();
-    if (seenIds.has(norm.user_id) || (bmdcKey && seenBmdc.has(bmdcKey))) {
-      continue;
-    }
-    seenIds.add(norm.user_id);
-    if (bmdcKey) seenBmdc.add(bmdcKey);
-    merged.push(norm);
-  }
-
-  return applyDoctorFilters(merged, filters);
 }

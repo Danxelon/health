@@ -34,6 +34,11 @@ import {
 
 import { useAppShell } from "@/state/app-shell.tsx";
 import { Badge } from "@/components/ui.tsx";
+import {
+  getConsentStatus,
+  requestDonorConsent,
+  respondDonorConsent,
+} from "@/api/donors.ts";
 import type { DonorCard, RequestUrgency } from "@/domain/types.ts";
 import { ageBand } from "@/domain/profile.ts";
 import {
@@ -80,32 +85,55 @@ export default function DonorConsentModal({
   );
   const [urgency, setUrgency] = useState<RequestUrgency>(initialUrgency);
 
-  // Call lifecycle state
+  // Call lifecycle state — backed by public.donor_consent_requests in Supabase
   const [callStep, setCallStep] = useState<ConsentCallStep>(
     isConsented ? "consented" : "dialing"
   );
+  const [consentRequestId, setConsentRequestId] = useState<string | null>(null);
+  const [revealedPhone, setRevealedPhone] = useState<string | null>(null);
+  const [revealedName, setRevealedName] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
   const [showScriptDetails, setShowScriptDetails] = useState(false);
 
   // Timers ref for clean cleanup
-  const timersRef = useRef<NodeJS.Timeout[]>([]);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const clearAllTimers = () => {
     timersRef.current.forEach((t) => clearTimeout(t));
     timersRef.current = [];
   };
 
-  // Start automated progression when modal opens or step resets
-  const startCallProgression = () => {
+  // Start automated progression and create a real DB consent record
+  const startCallProgression = async (targetDonor?: DonorCard | null) => {
+    const activeDonor = targetDonor ?? donor;
     clearAllTimers();
+    setApiError(null);
+    setRevealedPhone(null);
+    setRevealedName(null);
+    setConsentRequestId(null);
     setCallStep("dialing");
+
+    if (activeDonor) {
+      try {
+        const res = await requestDonorConsent(activeDonor.donor_id, {
+          hospitalName,
+          urgency,
+        });
+        setConsentRequestId(res.requestId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not send consent request.";
+        setApiError(msg);
+      }
+    }
 
     // Dialing -> Ringing after 1.5s
     const t1 = setTimeout(() => {
       setCallStep("ringing");
     }, 1500);
 
-    // Ringing -> IVR playing after 3.2s
+    // Ringing -> IVR prompt ready after 3.2s
     const t2 = setTimeout(() => {
       setCallStep("ivr");
     }, 3200);
@@ -113,18 +141,44 @@ export default function DonorConsentModal({
     timersRef.current.push(t1, t2);
   };
 
+  // Poll live status from Supabase while waiting for response
+  useEffect(() => {
+    if (!isOpen || !consentRequestId || callStep === "consented" || callStep === "declined") {
+      return;
+    }
+    const interval = setInterval(async () => {
+      try {
+        const latest = await getConsentStatus(consentRequestId);
+        if (latest.status === "consented") {
+          clearAllTimers();
+          setRevealedPhone(latest.donor_phone_revealed ?? null);
+          setRevealedName(latest.donor_name_revealed ?? null);
+          setCallStep("consented");
+          if (donor) onConsent(donor);
+        } else if (latest.status === "declined" || latest.status === "expired") {
+          clearAllTimers();
+          setCallStep("declined");
+        }
+      } catch {
+        /* ignore transient poll failures */
+      }
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [isOpen, consentRequestId, callStep, donor, onConsent]);
+
   useEffect(() => {
     if (isOpen && donor) {
       if (isConsented) {
         setCallStep("consented");
+        setRevealedPhone(donor.phone ?? null);
       } else {
-        startCallProgression();
+        void startCallProgression(donor);
       }
     } else {
       clearAllTimers();
     }
     return () => clearAllTimers();
-  }, [isOpen, donor, isConsented]);
+  }, [isOpen, donor?.donor_id, isConsented]);
 
   // Close on Escape key
   useEffect(() => {
@@ -145,10 +199,11 @@ export default function DonorConsentModal({
   const approximateDistance = getApproximateDistance(donor.distance_km, lang);
   const donorAgeBand = ageBand(donor.age)[lang];
 
-  // Verified phone number (available after consent)
-  const verifiedPhone = donor.phone || "+8801712345678";
+  // Verified phone number returned by Postgres ONLY after consent
+  const verifiedPhone = revealedPhone ?? (isConsented ? (donor.phone ?? null) : null);
 
   const handleCopyPhone = () => {
+    if (!verifiedPhone) return;
     try {
       navigator.clipboard.writeText(verifiedPhone);
       setCopiedPhone(true);
@@ -158,26 +213,66 @@ export default function DonorConsentModal({
     }
   };
 
-  // Interactive simulation triggers
-  const handleSimulateConsent = () => {
+  // Persist donor response via Supabase RPC
+  const handleSimulateConsent = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setApiError(null);
     clearAllTimers();
-    setCallStep("consented");
-    onConsent(donor);
+    try {
+      let reqId = consentRequestId;
+      if (!reqId) {
+        const created = await requestDonorConsent(donor.donor_id, {
+          hospitalName,
+          urgency,
+        });
+        reqId = created.requestId;
+        setConsentRequestId(reqId);
+      }
+      const res = await respondDonorConsent(reqId, "consented");
+      if (!res.success) {
+        setApiError(
+          lang === "bn"
+            ? "সম্মতি সংরক্ষণ করা যায়নি। পুনরায় চেষ্টা করুন।"
+            : "Could not record donor consent. Please try again."
+        );
+        return;
+      }
+      setRevealedPhone(res.donorPhone ?? donor.phone ?? null);
+      setRevealedName(res.donorName ?? null);
+      setCallStep("consented");
+      onConsent(donor);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Consent request failed.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleSimulateDecline = () => {
+  const handleSimulateDecline = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setApiError(null);
     clearAllTimers();
-    setCallStep("declined");
+    try {
+      if (consentRequestId) {
+        await respondDonorConsent(consentRequestId, "declined");
+      }
+      setCallStep("declined");
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not record response.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleRetryCall = () => {
-    startCallProgression();
+    void startCallProgression(donor);
   };
 
   const handleNextDonorClick = () => {
     if (nextDonor && onSelectNextDonor) {
       onSelectNextDonor(nextDonor);
-      startCallProgression();
     }
   };
 
@@ -354,6 +449,13 @@ export default function DonorConsentModal({
           </div>
         )}
 
+        {/* Error Banner */}
+        {apiError && (
+          <div role="alert" className="mt-4 rounded-2xl border border-blood-soft bg-blood-soft/60 px-4 py-3 text-xs font-semibold text-blood-deep">
+            {apiError}
+          </div>
+        )}
+
         {/* Automated Voice Call / IVR Status Animation Section */}
         {callStep !== "consented" && callStep !== "declined" && (
           <div className="mt-4 rounded-3xl border border-brand/20 bg-brand-soft/20 p-5 space-y-4">
@@ -498,18 +600,29 @@ export default function DonorConsentModal({
             <div className="flex items-center justify-between mb-2.5">
               <span className="text-[11px] font-black uppercase tracking-wider text-muted flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-brand" />
-                <span>{lang === "bn" ? "সিমুলেশন কন্ট্রোল (টেস্টিং ও ডেমো)" : "Simulation Controls (Testing & Demo)"}</span>
+                <span>
+                  {lang === "bn"
+                    ? "রক্তদাতার সম্মতি যাচাই (ডাটাবেসে সংরক্ষিত)"
+                    : "Record Donor Consent (Saved to Database)"}
+                </span>
               </span>
               <span className="text-[10px] text-muted font-medium">
-                {lang === "bn" ? "রক্তদাতার সম্ভাব্য সাড়া নির্বাচন করুন" : "Simulate donor response"}
+                {consentRequestId
+                  ? lang === "bn"
+                    ? `আইডি: ${consentRequestId.slice(0, 8)}`
+                    : `ID: ${consentRequestId.slice(0, 8)}`
+                  : lang === "bn"
+                    ? "সংযুক্ত হচ্ছে…"
+                    : "Connecting…"}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={handleSimulateConsent}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-98 cursor-pointer"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-98 cursor-pointer"
               >
                 <CheckCircle2 className="h-4.5 w-4.5 shrink-0" />
                 <span>
@@ -521,8 +634,9 @@ export default function DonorConsentModal({
 
               <button
                 type="button"
+                disabled={submitting}
                 onClick={handleSimulateDecline}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold text-xs sm:text-sm transition-all active:scale-98 cursor-pointer"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 disabled:opacity-50 text-rose-700 dark:text-rose-300 font-bold text-xs sm:text-sm transition-all active:scale-98 cursor-pointer"
               >
                 <XCircle className="h-4.5 w-4.5 shrink-0" />
                 <span>
@@ -558,76 +672,83 @@ export default function DonorConsentModal({
               <div className="flex items-center justify-between">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted block">
+                    {revealedName ? `${revealedName} · ` : ""}
                     {lang === "bn" ? "যাচাইকৃত মোবাইল নম্বর" : "Verified Direct Phone"}
                   </span>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="font-mono text-xl sm:text-2xl font-black text-ink tracking-wider">
-                      {verifiedPhone}
+                      {verifiedPhone ?? (lang === "bn" ? "নম্বর সংরক্ষিত নেই" : "No phone on file")}
                     </span>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="h-3 w-3" />
-                      <span>{lang === "bn" ? "যাচাইকৃত" : "Verified"}</span>
-                    </span>
+                    {verifiedPhone && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>{lang === "bn" ? "যাচাইকৃত" : "Verified"}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 
                 {/* Copy button */}
-                <button
-                  type="button"
-                  onClick={handleCopyPhone}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-bold text-ink hover:bg-elevated/80 transition-colors cursor-pointer"
-                >
-                  {copiedPhone ? (
-                    <>
-                      <Check className="h-4 w-4 text-emerald-600" />
-                      <span className="text-emerald-600">{lang === "bn" ? "কপি হয়েছে!" : "Copied!"}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4 text-muted" />
-                      <span>{lang === "bn" ? "নম্বর কপি করুন" : "Copy Phone"}</span>
-                    </>
-                  )}
-                </button>
+                {verifiedPhone && (
+                  <button
+                    type="button"
+                    onClick={handleCopyPhone}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-bold text-ink hover:bg-elevated/80 transition-colors cursor-pointer"
+                  >
+                    {copiedPhone ? (
+                      <>
+                        <Check className="h-4 w-4 text-emerald-600" />
+                        <span className="text-emerald-600">{lang === "bn" ? "কপি হয়েছে!" : "Copied!"}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-muted" />
+                        <span>{lang === "bn" ? "নম্বর কপি করুন" : "Copy Phone"}</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
 
               {/* Direct Action Buttons */}
-              <div className="space-y-2.5 pt-2">
-                <a
-                  href={`tel:${verifiedPhone}`}
-                  className="w-full inline-flex h-13 items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-base shadow-md hover:shadow-lg transition-all active:scale-98 cursor-pointer"
-                >
-                  <PhoneCall className="h-5 w-5 fill-white" />
-                  <span>{lang === "bn" ? "সরাসরি কল করুন" : "Call Donor Now"}</span>
-                </a>
-
-                <div className="grid grid-cols-2 gap-2">
+              {verifiedPhone && (
+                <div className="space-y-2.5 pt-2">
                   <a
-                    href={`sms:${verifiedPhone}?body=${encodeURIComponent(
-                      lang === "bn"
-                        ? `আসসালামু আলাইকুম। জরুরি ${donor.blood_group} রক্তের অনুরোধ। রোগী: ${hospitalName}। অনুগ্রহ করে যোগাযোগ করুন।`
-                        : `Emergency ${donor.blood_group} blood request for patient at ${hospitalName}. Please connect.`
-                    )}`}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line bg-surface text-xs font-bold text-ink hover:bg-elevated transition-colors cursor-pointer"
+                    href={`tel:${verifiedPhone}`}
+                    className="w-full inline-flex h-13 items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-base shadow-md hover:shadow-lg transition-all active:scale-98 cursor-pointer"
                   >
-                    <MessageSquare className="h-4 w-4 text-muted" />
-                    <span>{lang === "bn" ? "এসএমএস পাঠান" : "Send SMS"}</span>
+                    <PhoneCall className="h-5 w-5 fill-white" />
+                    <span>{lang === "bn" ? "সরাসরি কল করুন" : "Call Donor Now"}</span>
                   </a>
 
-                  <a
-                    href={`https://wa.me/${verifiedPhone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(
-                      lang === "bn"
-                        ? `আসসালামু আলাইকুম। জরুরি ${donor.blood_group} রক্তের অনুরোধ। রোগী: ${hospitalName}। অনুগ্রহ করে যোগাযোগ করুন।`
-                        : `Emergency ${donor.blood_group} blood request for patient at ${hospitalName}. Please connect.`
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line bg-surface text-xs font-bold text-ink hover:bg-elevated transition-colors cursor-pointer"
-                  >
-                    <span className="text-emerald-600 font-bold">WhatsApp</span>
-                  </a>
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={`sms:${verifiedPhone}?body=${encodeURIComponent(
+                        lang === "bn"
+                          ? `আসসালামু আলাইকুম। জরুরি ${donor.blood_group} রক্তের অনুরোধ। রোগী: ${hospitalName}। অনুগ্রহ করে যোগাযোগ করুন।`
+                          : `Emergency ${donor.blood_group} blood request for patient at ${hospitalName}. Please connect.`
+                      )}`}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line bg-surface text-xs font-bold text-ink hover:bg-elevated transition-colors cursor-pointer"
+                    >
+                      <MessageSquare className="h-4 w-4 text-muted" />
+                      <span>{lang === "bn" ? "এসএমএস পাঠান" : "Send SMS"}</span>
+                    </a>
+
+                    <a
+                      href={`https://wa.me/${verifiedPhone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(
+                        lang === "bn"
+                          ? `আসসালামু আলাইকুম। জরুরি ${donor.blood_group} রক্তের অনুরোধ। রোগী: ${hospitalName}। অনুগ্রহ করে যোগাযোগ করুন।`
+                          : `Emergency ${donor.blood_group} blood request for patient at ${hospitalName}. Please connect.`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line bg-surface text-xs font-bold text-ink hover:bg-elevated transition-colors cursor-pointer"
+                    >
+                      <span className="text-emerald-600 font-bold">WhatsApp</span>
+                    </a>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Close / Return CTA */}

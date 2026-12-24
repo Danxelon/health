@@ -18,32 +18,9 @@
 
 import type { BloodGroup } from "@/domain/types.ts";
 import { normalisePhoneBD } from "@/domain/profile.ts";
-import { callRpc, DEMO_MODE, requireSupabase } from "@/lib/supabase.ts";
+import { callRpc, requireSupabase } from "@/lib/supabase.ts";
 
 const CITIZEN_MAIL_DOMAIN = "phone.jibon-rokkha.org";
-
-/** Deterministic, in-memory citizen records for the no-backend demo. */
-interface DemoCitizenRecord {
-  phone: string;
-  email: string;
-  userId: string;
-  nid: string | null;
-  fullName: string | null;
-}
-
-const demoCitizens: DemoCitizenRecord[] = [];
-
-function demoCitizenFor(phone: string): DemoCitizenRecord {
-  const email = citizenEmailForPhone(phone);
-  const digits = email.split("@")[0] ?? "0000000000000";
-  const userId = `demo-citizen-${digits}`;
-  let record = demoCitizens.find((c) => c.userId === userId);
-  if (!record) {
-    record = { phone, email, userId, nid: null, fullName: null };
-    demoCitizens.push(record);
-  }
-  return record;
-}
 
 /** `+8801711000000` → `8801711000000@phone.jibon-rokkha.org`. */
 export function citizenEmailForPhone(phone: string): string {
@@ -73,11 +50,6 @@ function isInvalidCredentials(message: string): boolean {
 
 /** Auth user exists and a session is active. Creates the login on first sight. */
 export async function ensureCitizenSession(phone: string): Promise<{ email: string; userId: string }> {
-  if (DEMO_MODE) {
-    const { email, userId } = demoCitizenFor(phone);
-    return { email, userId };
-  }
-
   const client = requireSupabase();
   const email = citizenEmailForPhone(phone);
   const password = citizenPasswordForPhone(phone);
@@ -140,16 +112,6 @@ export interface CitizenProfileInput {
  * existing rows are kept (the database, not localStorage, is the record).
  */
 export async function registerCitizenProfile(input: CitizenProfileInput): Promise<{ email: string; userId: string }> {
-  if (DEMO_MODE) {
-    const { email, userId } = await ensureCitizenSession(input.phone);
-    const record = demoCitizens.find((c) => c.userId === userId);
-    if (record) {
-      record.nid = input.nid.replace(/[\s-]/g, "");
-      record.fullName = input.fullName.trim();
-    }
-    return { email, userId };
-  }
-
   const { email, userId } = await ensureCitizenSession(input.phone);
 
   try {

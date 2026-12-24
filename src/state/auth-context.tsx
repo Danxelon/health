@@ -23,15 +23,6 @@ import { supabase } from "@/lib/supabase.ts";
 const AUTH_KEY = "jr.logged_in";
 const USER_KEY = "jr.auth_user";
 
-/** Demo build: one signed-in account with every role, so no gate blocks the showcase. */
-const DEMO_USER: AuthUser = {
-  phone: "01711000000",
-  name: "Demo Administrator",
-  email: "demo@medilink.gov.bd",
-  role: "admin",
-};
-const DEMO_MODE = true;
-
 export interface AuthUser {
   phone: string;
   name?: string;
@@ -78,7 +69,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
 
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    if (DEMO_MODE) return true;
     try {
       return window.localStorage.getItem(AUTH_KEY) === "true";
     } catch {
@@ -87,7 +77,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const [user, setUser] = useState<AuthUser | null>(() => {
-    if (DEMO_MODE) return DEMO_USER;
     try {
       const raw = window.localStorage.getItem(USER_KEY);
       return raw ? JSON.parse(raw) : null;
@@ -167,28 +156,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      // Demo build: any credentials sign in instantly, with the right role
-      // inferred from the email so every screen is reachable.
-      if (DEMO_MODE) {
-        const role = /doctor|dr\.|bmdc/i.test(trimmedEmail) ? "doctor" : "admin";
-        const authUser: AuthUser = {
-          ...DEMO_USER,
-          email: trimmedEmail,
-          role,
-          name: role === "doctor" ? "Demo Doctor" : DEMO_USER.name,
-        };
-        setIsLoggedIn(true);
-        setUser(authUser);
-        try {
-          window.localStorage.setItem(AUTH_KEY, "true");
-          window.localStorage.setItem(USER_KEY, JSON.stringify(authUser));
-        } catch {
-          /* ignore */
-        }
-        setLoginModalOpen(false);
-        return { success: true, role };
-      }
-
       // Live Supabase authentication — the only credential path. Admin and
       // verified doctor accounts are seeded in auth.users by the database
       // setup script (see CREDENTIALS.md), so any account created in the
@@ -236,12 +203,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
-    // Demo build never actually logs out — the showcase stays unlocked.
-    if (DEMO_MODE) {
-      setLoginModalOpen(false);
-      navigate("/");
-      return;
-    }
     setIsLoggedIn(false);
     setUser(null);
     try {
@@ -288,10 +249,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [isLoggedIn, navigate]
   );
 
-  // Demo build: the single showcase account has every permission so all
-  // screens (admin panel, article publishing, doctor tools) are reachable.
-  const isAdmin = DEMO_MODE || user?.role === "admin";
-  const isDoctor = DEMO_MODE || user?.role === "doctor";
+  const isAdmin = user?.role === "admin";
+  const isDoctor = user?.role === "doctor";
 
   const value = useMemo<AuthContextType>(
     () => ({

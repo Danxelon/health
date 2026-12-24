@@ -202,7 +202,7 @@ function MarkdownPreview({ content }: { content: string }) {
 
 export default function ArticleNew() {
   const { lang, isBn } = useAppShell();
-  const { user, isLoggedIn, loginWithCredentials } = useAuth();
+  const { user, isLoggedIn } = useAuth();
   const navigate = useNavigate();
 
   // 1. Role Guard Check
@@ -261,11 +261,6 @@ export default function ArticleNew() {
       }
       return [...prev, tagId];
     });
-  };
-
-  // Seeded doctor sign-in for the publishing portal (live database account)
-  const handleQuickDemoDoctorLogin = async () => {
-    await loginWithCredentials("dr.rahman@health.gov.bd", "Doctor2026!");
   };
 
   // Resolve Doctor Display Data with canonical full 3-word name in both languages
@@ -407,17 +402,6 @@ export default function ArticleNew() {
                   ? "ডাক্তার হিসেবে লগইন করুন (Doctor Login)"
                   : "Doctor Login (ডাক্তার লগইন)"}
               </span>
-            </button>
-
-            {/* Quick 1-click Seeded Doctor Login Button */}
-            <button
-              type="button"
-              onClick={handleQuickDemoDoctorLogin}
-              className="w-full sm:w-auto inline-flex h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-emerald-300 bg-emerald-50 px-6 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition-all"
-              title="Sign in with the seeded cardiologist account"
-            >
-              <Sparkles className="h-4 w-4 text-emerald-600" />
-              <span>{lang === "bn" ? `১-ক্লিকে ডাক্তার লগইন (${docProfile.nameBn})` : `Doctor Login (${docProfile.nameEn})`}</span>
             </button>
           </div>
 

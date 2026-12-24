@@ -17,9 +17,9 @@ import { useAuth } from "@/state/auth-context.tsx";
 import { type BloodComponent, type BloodGroup } from "@/domain/types.ts";
 import { COMPONENT_LABELS, URGENCY_LABELS } from "@/lib/strings.ts";
 import { createBloodRequest } from "@/api/requests.ts";
+import { fetchUpazilas, type RefUpazila } from "@/api/reference.ts";
 import { BLOOD_GROUPS } from "@/domain/types.ts";
 import { todayISO } from "@/domain/eligibility.ts";
-import { DEMO_UPAZILAS } from "@/lib/demo-data.ts";
 
 export default function RequestsNew() {
   const { t, lang } = useAppShell();
@@ -55,27 +55,42 @@ export default function RequestsNew() {
   const [error, setError] = useState<string | null>(null);
 
   const today = useMemo(() => todayISO().slice(0, 10), []);
+  const [upazilaList, setUpazilaList] = useState<RefUpazila[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpazilas()
+      .then((rows) => {
+        if (active) setUpazilaList(rows);
+      })
+      .catch(() => {
+        /* keep empty */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Unique divisions with bilingual labels
   const divisions = useMemo(() => {
     const map = new Map<string, { en: string; bn: string }>();
-    DEMO_UPAZILAS.forEach((u) => {
-      if (!map.has(u.division_en)) {
+    upazilaList.forEach((u) => {
+      if (u.division_en && !map.has(u.division_en)) {
         map.set(u.division_en, { en: u.division_en, bn: u.division_bn });
       }
     });
     return Array.from(map.values()).sort((a, b) => a.en.localeCompare(b.en));
-  }, []);
+  }, [upazilaList]);
 
   const selectedUpazila = useMemo(
-    () => (selectedUpazilaId !== null ? DEMO_UPAZILAS.find((u) => u.id === selectedUpazilaId) : null),
-    [selectedUpazilaId]
+    () => (selectedUpazilaId !== null ? upazilaList.find((u) => u.id === selectedUpazilaId) : null),
+    [selectedUpazilaId, upazilaList]
   );
 
   const filteredUpazilas = useMemo(() => {
     let list = selectedDivision
-      ? DEMO_UPAZILAS.filter((u) => u.division_en === selectedDivision)
-      : DEMO_UPAZILAS;
+      ? upazilaList.filter((u) => u.division_en === selectedDivision)
+      : upazilaList;
 
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
@@ -90,7 +105,7 @@ export default function RequestsNew() {
       );
     }
     return list;
-  }, [selectedDivision, searchQuery]);
+  }, [selectedDivision, searchQuery, upazilaList]);
 
   // Ensure currently selected upazila is included in dropdown options even during active search
   const displayUpazilas = useMemo(() => {
@@ -110,7 +125,7 @@ export default function RequestsNew() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!group || !urgency || !selectedUpazilaId) return;
-    const upazila = DEMO_UPAZILAS.find((u) => u.id === selectedUpazilaId);
+    const upazila = upazilaList.find((u) => u.id === selectedUpazilaId);
     if (!upazila) return;
 
     setSubmitting(true);
@@ -328,7 +343,7 @@ export default function RequestsNew() {
                   } else {
                     const id = Number(val);
                     setSelectedUpazilaId(id);
-                    const chosen = DEMO_UPAZILAS.find((u) => u.id === id);
+                    const chosen = upazilaList.find((u) => u.id === id);
                     if (chosen && !selectedDivision) {
                       setSelectedDivision(chosen.division_en);
                     }
