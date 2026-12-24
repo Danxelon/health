@@ -30,7 +30,8 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { useAppShell } from "@/state/app-shell.tsx";
-import { DEMO_SPECIALTIES } from "@/lib/demo-data.ts";
+import { fetchSpecialties } from "@/api/reference.ts";
+import { enrichSpecialty } from "@/lib/specialties.ts";
 import type { Specialty } from "@/domain/types.ts";
 
 export interface DoctorSpecialtyGuideProps {
@@ -229,16 +230,30 @@ export function DoctorSpecialtyGuide({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isModal, onDismiss]);
 
+  const [specialties, setSpecialties] = useState<Specialty[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchSpecialties()
+      .then((rows) => {
+        if (active) setSpecialties(rows.map(enrichSpecialty));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Filter specialties according to active chip or search query
   const filteredSpecialties = useMemo(() => {
     if (activeChipSpecialtyId !== null) {
-      return DEMO_SPECIALTIES.filter((s) => s.id === activeChipSpecialtyId);
+      return specialties.filter((s) => s.id === activeChipSpecialtyId);
     }
 
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return DEMO_SPECIALTIES;
+    if (!q) return specialties;
 
-    return DEMO_SPECIALTIES.filter((s: Specialty) => {
+    return specialties.filter((s: Specialty) => {
       const meta = SPECIALTY_META[s.id];
       const name = `${s.bn} ${s.en} ${s.slug}`.toLowerCase();
       const symptoms = `${s.symptoms_bn} ${s.symptoms_en}`.toLowerCase();
@@ -254,7 +269,7 @@ export function DoctorSpecialtyGuide({
         aliases.includes(q)
       );
     });
-  }, [searchQuery, activeChipSpecialtyId]);
+  }, [searchQuery, activeChipSpecialtyId, specialties]);
 
   const handleChipClick = (chip: (typeof QUICK_SYMPTOM_TAGS)[number]) => {
     const term = isBn ? chip.termBn : chip.termEn;
@@ -512,7 +527,7 @@ export function DoctorSpecialtyGuide({
               <button
                 type="button"
                 onClick={() => {
-                  const medicine = DEMO_SPECIALTIES.find((s) => s.id === 1);
+                  const medicine = specialties.find((s) => s.slug === "general-medicine" || s.slug === "medicine");
                   handleSelect(medicine ?? null);
                 }}
                 className="inline-flex items-center gap-2 rounded-full bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 transition-colors cursor-pointer shadow-xs"

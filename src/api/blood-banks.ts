@@ -8,6 +8,17 @@
 import { supabase } from "@/lib/supabase.ts";
 import { BLOOD_GROUPS, type BloodGroup } from "@/domain/types.ts";
 import { VERIFIED_BLOOD_BANKS, type BloodBank } from "@/domain/blood-banks.ts";
+import { BD_DISTRICTS, BD_DIVISIONS } from "@/lib/geo-bd.ts";
+
+function coordsForDistrict(districtEn: string, divisionEn: string): { lat: number; lng: number } {
+  const dKey = districtEn.trim().toLowerCase();
+  const divKey = divisionEn.trim().toLowerCase();
+  const dist = BD_DISTRICTS.find((d) => d.name_en.toLowerCase() === dKey);
+  if (dist) return { lat: dist.lat, lng: dist.lng };
+  const div = BD_DIVISIONS.find((d) => d.name_en.toLowerCase() === divKey);
+  if (div) return { lat: div.lat, lng: div.lng };
+  return { lat: 23.8103, lng: 90.4125 };
+}
 
 export interface BloodBanksResult {
   banks: BloodBank[];
@@ -81,6 +92,7 @@ export async function fetchBloodBanks(): Promise<BloodBanksResult> {
       const upBn = String(up["name_bn"] ?? upEn);
       const phone = String(b["phone"] ?? "");
       const hours = String(b["opening_hours"] ?? "24/7");
+      const coords = coordsForDistrict(distEn, divEn);
 
       return {
         id,
@@ -92,6 +104,8 @@ export async function fetchBloodBanks(): Promise<BloodBanksResult> {
         district_bn: distBn,
         address_en: [upEn, distEn].filter(Boolean).join(", "),
         address_bn: [upBn, distBn].filter(Boolean).join(", "),
+        lat: coords.lat,
+        lng: coords.lng,
         hotline: phone,
         operating_hours_en: hours,
         operating_hours_bn: hours,

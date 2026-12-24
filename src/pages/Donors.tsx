@@ -37,7 +37,7 @@ import {
   getApproximateArea,
   getApproximateDistance,
 } from "@/domain/donor-privacy.ts";
-import { DEMO_UPAZILAS } from "@/lib/demo-data.ts";
+import { fetchUpazilas, type RefUpazila } from "@/api/reference.ts";
 import DonorDetailModal from "@/components/DonorDetailModal.tsx";
 import DonorConsentModal from "@/components/DonorConsentModal.tsx";
 
@@ -98,12 +98,28 @@ export default function Donors() {
     }
   }, [isLoggedIn, navigate]);
 
+  const [upazilaList, setUpazilaList] = useState<RefUpazila[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpazilas()
+      .then((rows) => {
+        if (active) setUpazilaList(rows);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Extract unique divisions for area sorting
   const divisions = useMemo(() => {
     const set = new Set<string>();
-    DEMO_UPAZILAS.forEach((u) => set.add(u.division_en));
+    upazilaList.forEach((u) => {
+      if (u.division_en) set.add(u.division_en);
+    });
     return Array.from(set).sort();
-  }, []);
+  }, [upazilaList]);
 
   const hasActiveFilters = Boolean(
     selectedDivision ||
@@ -124,8 +140,8 @@ export default function Donors() {
   // Filter upazilas based on division and text search
   const filteredUpazilas = useMemo(() => {
     const list = selectedDivision
-      ? DEMO_UPAZILAS.filter((u) => u.division_en === selectedDivision)
-      : DEMO_UPAZILAS;
+      ? upazilaList.filter((u) => u.division_en === selectedDivision)
+      : upazilaList;
 
     if (!areaSearchQuery.trim()) return list;
 
@@ -140,7 +156,7 @@ export default function Donors() {
     });
 
     return matched.length > 0 ? matched : list;
-  }, [selectedDivision, areaSearchQuery]);
+  }, [selectedDivision, areaSearchQuery, upazilaList]);
 
   const doSearch = async (args: SearchDonorsArgs) => {
     setLoading(true);
@@ -160,9 +176,9 @@ export default function Donors() {
   useEffect(() => {
     if (!isLoggedIn) return;
 
-    const upazila = DEMO_UPAZILAS.find((u) => u.id === Number(selectedUpazila));
+    const upazila = upazilaList.find((u) => u.id === Number(selectedUpazila));
     const divisionCentre = selectedDivision
-      ? DEMO_UPAZILAS.find((u) => u.division_en === selectedDivision)
+      ? upazilaList.find((u) => u.division_en === selectedDivision)
       : null;
 
     const lat = upazila ? upazila.lat : divisionCentre ? divisionCentre.lat : null;
@@ -178,7 +194,7 @@ export default function Donors() {
       component: null, // "what is needed" option is explicitly excluded
       exactMatchOnly: matchMode === "exact",
     });
-  }, [isLoggedIn, selectedGroup, selectedUpazila, selectedDivision, selectedUrgency, matchMode]);
+  }, [isLoggedIn, selectedGroup, selectedUpazila, selectedDivision, selectedUrgency, matchMode, upazilaList]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -187,9 +203,9 @@ export default function Donors() {
       return;
     }
 
-    const upazila = DEMO_UPAZILAS.find((u) => u.id === Number(selectedUpazila));
+    const upazila = upazilaList.find((u) => u.id === Number(selectedUpazila));
     const divisionCentre = selectedDivision
-      ? DEMO_UPAZILAS.find((u) => u.division_en === selectedDivision)
+      ? upazilaList.find((u) => u.division_en === selectedDivision)
       : null;
 
     const lat = upazila ? upazila.lat : divisionCentre ? divisionCentre.lat : null;
@@ -244,7 +260,7 @@ export default function Donors() {
         const addrBn = d.address_bn || "";
         const upEn = (d.upazila_en || "").toLowerCase();
         const distEn = (d.district_en || "").toLowerCase();
-        const resolvedUpazila = DEMO_UPAZILAS.find(
+        const resolvedUpazila = upazilaList.find(
           (u) =>
             (upEn && u.name_en.toLowerCase() === upEn) ||
             (distEn && u.district_en.toLowerCase() === distEn)
@@ -264,7 +280,7 @@ export default function Donors() {
 
     // 3. Upazila filter
     if (selectedUpazila) {
-      const up = DEMO_UPAZILAS.find((u) => u.id === Number(selectedUpazila));
+      const up = upazilaList.find((u) => u.id === Number(selectedUpazila));
       if (up) {
         const upNameEn = up.name_en.toLowerCase();
         const upNameBn = up.name_bn;
@@ -331,7 +347,7 @@ export default function Donors() {
     // 7. Featured account pin for AB+
     if (!selectedGroup) return list;
     return pinFeaturedDonor(list, selectedGroup);
-  }, [results, sortBy, lang, selectedGroup, matchMode, selectedDivision, selectedUpazila, areaSearchQuery, availabilityFilter]);
+  }, [results, sortBy, lang, selectedGroup, matchMode, selectedDivision, selectedUpazila, areaSearchQuery, availabilityFilter, upazilaList]);
 
   // Next nearest donor for decline recommendation in consent modal
   const nextConsentDonor = useMemo(() => {
@@ -368,7 +384,7 @@ export default function Donors() {
               {lang === "bn" ? "লগ ইন করুন" : "Log In"}
             </button>
             <Link
-              to="/signup"
+              to="/register"
               className="w-full inline-flex h-12 items-center justify-center rounded-xl border border-line bg-surface px-6 text-sm font-bold text-ink hover:bg-elevated transition-all"
             >
               {lang === "bn" ? "নতুন অ্যাকাউন্ট খুলুন" : "Create New Account"}

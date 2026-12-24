@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 
 import { useAppShell } from "@/state/app-shell.tsx";
+import { fetchBloodBanks } from "@/api/blood-banks.ts";
+import { createBloodRequest } from "@/api/requests.ts";
 import { BLOOD_GROUPS, type BloodGroup } from "@/domain/types.ts";
 import {
   VERIFIED_BLOOD_BANKS,
@@ -115,6 +117,25 @@ export default function BloodBankStockCard({
   const [shortageRadarOnly, setShortageRadarOnly] = useState<boolean>(initialShortageOnly);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  const [banks, setBanks] = useState<BloodBank[]>(() => [...VERIFIED_BLOOD_BANKS]);
+  const [isLiveDb, setIsLiveDb] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchBloodBanks()
+      .then((res) => {
+        if (!active) return;
+        setBanks(res.banks);
+        setIsLiveDb(res.isLive);
+      })
+      .catch(() => {
+        /* keep reference directory with isLiveDb=false */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Transfer Requisition Modal State
   const [transferModalBank, setTransferModalBank] = useState<BloodBank | null>(null);
   const [transferGroup, setTransferGroup] = useState<BloodGroup>("O+");
@@ -122,6 +143,8 @@ export default function BloodBankStockCard({
   const [transferHospital, setTransferHospital] = useState<string>("");
   const [transferContactPhone, setTransferContactPhone] = useState<string>("");
   const [transferUrgency, setTransferUrgency] = useState<"urgent" | "critical" | "routine">("urgent");
+  const [transferSubmitting, setTransferSubmitting] = useState<boolean>(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
   const [transferSubmitted, setTransferSubmitted] = useState<boolean>(false);
 
   const requestBrowserLocation = useCallback(() => {
@@ -260,8 +283,8 @@ export default function BloodBankStockCard({
   // Nearby blood banks computed from resolved client location
   const nearbyResult = useMemo(() => {
     if (!clientLocation) return null;
-    return getNearbyBloodBanks(VERIFIED_BLOOD_BANKS, clientLocation);
-  }, [clientLocation]);
+    return getNearbyBloodBanks(banks, clientLocation);
+  }, [banks, clientLocation]);
 
   // Base pool of blood banks (either nearby-only or all national centres sorted by distance)
   const baseBanks = useMemo<BloodBankWithDistance[]>(() => {
@@ -269,14 +292,14 @@ export default function BloodBankStockCard({
     if (viewScope === "nearby" && nearbyResult) {
       return nearbyResult.banks;
     }
-    return VERIFIED_BLOOD_BANKS.map((bank) => ({
+    return banks.map((bank) => ({
       ...bank,
       distance_km: calculateDistanceKm(
         { lat: clientLocation.lat, lng: clientLocation.lng },
         { lat: bank.lat, lng: bank.lng }
       ),
     })).sort((a, b) => a.distance_km - b.distance_km);
-  }, [clientLocation, viewScope, nearbyResult]);
+  }, [banks, clientLocation, viewScope, nearbyResult]);
 
   // Filtered blood banks after applying group, shortage, search, and (in national view) area filters
   const filteredBanks = useMemo(() => {
@@ -302,8 +325,8 @@ export default function BloodBankStockCard({
     if (locationStage === "resolved" && baseBanks.length > 0) {
       return getEmergencyShortageRadar(baseBanks);
     }
-    return getEmergencyShortageRadar(VERIFIED_BLOOD_BANKS);
-  }, [locationStage, baseBanks]);
+    return getEmergencyShortageRadar(banks);
+  }, [banks, locationStage, baseBanks]);
 
   const openTransferModal = (bank: BloodBank, group?: BloodGroup) => {
     setTransferModalBank(bank);
@@ -312,17 +335,44 @@ export default function BloodBankStockCard({
     setTransferHospital("");
     setTransferContactPhone("+8801");
     setTransferUrgency("urgent");
+    setTransferError(null);
     setTransferSubmitted(false);
   };
 
   const closeTransferModal = () => {
     setTransferModalBank(null);
+    setTransferError(null);
     setTransferSubmitted(false);
   };
 
-  const handleTransferSubmit = (e: React.FormEvent) => {
+  const handleTransferSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setTransferSubmitted(true);
+    if (!transferModalBank || transferSubmitting) return;
+    setTransferSubmitting(true);
+    setTransferError(null);
+    try {
+      await createBloodRequest({
+        blood_group_needed: transferGroup,
+        component: "whole_blood",
+        units_needed: transferUnits,
+        urgency: transferUrgency,
+        hospital_name: `${transferHospital.trim()} → ${transferModalBank.name_en}`,
+        hospital_contact: transferContactPhone.trim() || transferModalBank.hotline,
+        reason: `Institutional stock transfer request to ${transferModalBank.name_en}`,
+        upazila_id: null,
+      });
+      setTransferSubmitted(true);
+    } catch (err) {
+      setTransferError(
+        err instanceof Error
+          ? err.message
+          : isBn
+            ? "অনুরোধ পাঠাতে লগ ইন করুন অথবা হটলাইনে কল করুন।"
+            : "Please sign in to submit a blood request, or call the hotline directly."
+      );
+    } finally {
+      setTransferSubmitting(false);
+    }
   };
 
   return (
@@ -1220,6 +1270,12 @@ export default function BloodBankStockCard({
                     </div>
                   </div>
 
+                  {transferError && (
+                    <div role="alert" className="rounded-2xl border border-blood-soft bg-blood-soft/60 px-4 py-3 text-xs font-semibold text-blood-deep">
+                      {transferError}
+                    </div>
+                  )}
+
                   {/* Action buttons */}
                   <div className="mt-6 pt-3 border-t border-line flex flex-col-reverse sm:flex-row items-center justify-end gap-3">
                     <button
@@ -1231,12 +1287,22 @@ export default function BloodBankStockCard({
                     </button>
                     <button
                       type="submit"
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-brand px-6 py-2.5 text-xs font-bold text-white shadow-md hover:bg-brand-deep cursor-pointer"
+                      disabled={transferSubmitting}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-brand px-6 py-2.5 text-xs font-bold text-white shadow-md hover:bg-brand-deep disabled:opacity-50 cursor-pointer"
                     >
                       <Send className="h-3.5 w-3.5" />
-                      <span>{isBn ? "স্থানান্তর আবেদন নিশ্চিত করুন" : "Submit Requisition"}</span>
+                      <span>
+                        {transferSubmitting
+                          ? isBn ? "পাঠানো হচ্ছে…" : "Submitting…"
+                          : isBn ? "স্থানান্তর আবেদন নিশ্চিত করুন" : "Submit Requisition"}
+                      </span>
                     </button>
                   </div>
+                  {!isLiveDb && (
+                    <p className="text-[11px] text-muted text-right">
+                      {isBn ? "স্টক সংখ্যা রেফারেন্স তালিকা — জরুরি নিশ্চিতকরণের জন্য হটলাইনে কল করুন।" : "Stock counts are reference values — call hotline to confirm live availability."}
+                    </p>
+                  )}
                 </form>
               </div>
             )}

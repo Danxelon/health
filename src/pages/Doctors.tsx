@@ -35,9 +35,10 @@ import { useAppShell } from "@/state/app-shell.tsx";
 import { useAuth } from "@/state/auth-context.tsx";
 import { Badge, DistanceChip, CardSkeleton, ErrorBanner } from "@/components/ui.tsx";
 import { fetchDoctors, isDoctorAvailableToday, type DoctorFilters } from "@/api/doctors.ts";
+import { fetchSpecialties } from "@/api/reference.ts";
 import { requestConsultation } from "@/api/consultations.ts";
-import type { DoctorCard } from "@/domain/types.ts";
-import { DEMO_SPECIALTIES } from "@/lib/demo-data.ts";
+import type { DoctorCard, Specialty } from "@/domain/types.ts";
+import { enrichSpecialty } from "@/lib/specialties.ts";
 import { DoctorSpecialtyGuide } from "@/components/DoctorSpecialtyGuide.tsx";
 import { distanceBand } from "@/domain/matching.ts";
 import { initialsOf, toBengaliDigits } from "@/domain/profile.ts";
@@ -103,18 +104,32 @@ export default function Doctors() {
     }
   }, [isLoggedIn, navigate]);
 
+  const [specialties, setSpecialties] = useState<Specialty[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchSpecialties()
+      .then((rows) => {
+        if (active) setSpecialties(rows.map(enrichSpecialty));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Read URL query parameter for specialty (e.g. ?specialty=4 or ?specialty=cardiology)
   const specialtyParam = searchParams.get("specialty") || searchParams.get("specialty_id");
   const initialSpecialty = useMemo(() => {
     if (!specialtyParam) return null;
     return (
-      DEMO_SPECIALTIES.find(
+      specialties.find(
         (s) =>
           String(s.id) === specialtyParam ||
           s.slug.toLowerCase() === specialtyParam.toLowerCase()
       ) ?? null
     );
-  }, [specialtyParam]);
+  }, [specialtyParam, specialties]);
 
   // State: showGuide is true by default if no specialty filter is selected or ?guide=open
   const [showGuide, setShowGuide] = useState<boolean>(
@@ -140,8 +155,8 @@ export default function Doctors() {
   useEffect(() => {
     const param = searchParams.get("specialty") || searchParams.get("specialty_id");
     const guideParam = searchParams.get("guide");
-    if (param) {
-      const match = DEMO_SPECIALTIES.find(
+    if (param && specialties.length > 0) {
+      const match = specialties.find(
         (s) =>
           String(s.id) === param || s.slug.toLowerCase() === param.toLowerCase()
       );
@@ -215,7 +230,7 @@ export default function Doctors() {
       handleViewAllDoctors(fromGuide);
       return;
     }
-    const matched = DEMO_SPECIALTIES.find(
+    const matched = specialties.find(
       (s) => s.id === specialtyId || (specialtySlug && s.slug === specialtySlug)
     );
     setFilters((prev) => ({
@@ -268,13 +283,13 @@ export default function Doctors() {
   // Currently selected specialty metadata for the explainer banner
   const selectedSpecialty = useMemo(() => {
     if (filters.specialty_id) {
-      return DEMO_SPECIALTIES.find((s) => s.id === filters.specialty_id) ?? null;
+      return specialties.find((s) => s.id === filters.specialty_id) ?? initialSpecialty;
     }
     if (filters.specialtySlug) {
-      return DEMO_SPECIALTIES.find((s) => s.slug === filters.specialtySlug) ?? null;
+      return specialties.find((s) => s.slug === filters.specialtySlug) ?? initialSpecialty;
     }
     return null;
-  }, [filters.specialty_id, filters.specialtySlug]);
+  }, [filters.specialty_id, filters.specialtySlug, specialties, initialSpecialty]);
 
   const hasActiveFilter = Boolean(
     filters.specialty_id ||
@@ -433,7 +448,7 @@ export default function Doctors() {
                   if (!val) {
                     handleViewAllDoctors(false);
                   } else {
-                    const match = DEMO_SPECIALTIES.find(
+                    const match = specialties.find(
                       (s) => String(s.id) === val || s.slug === val
                     );
                     if (match) {
@@ -446,7 +461,7 @@ export default function Doctors() {
                 className="h-11 rounded-full border border-line bg-bg px-4 text-sm font-semibold text-ink focus:border-brand focus:outline-none cursor-pointer"
               >
                 <option value="">{t("doctors.anySpecialty")}</option>
-                {DEMO_SPECIALTIES.map((s) => (
+                {specialties.map((s) => (
                   <option key={s.id} value={s.id}>
                     {lang === "bn" ? `${s.bn} (${s.en})` : `${s.en} (${s.bn})`}
                   </option>
@@ -536,7 +551,7 @@ export default function Doctors() {
                 {t("doctors.anySpecialty")}
               </button>
 
-              {DEMO_SPECIALTIES.map((s) => {
+              {specialties.map((s) => {
                 const isSelected = selectedSpecialty?.id === s.id;
                 return (
                   <button

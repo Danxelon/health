@@ -32,6 +32,7 @@ import {
 
 import { useAppShell } from "@/state/app-shell.tsx";
 import { useAuth } from "@/state/auth-context.tsx";
+import { assetUrl } from "@/lib/assets.ts";
 import type { ComponentType } from "react";
 
 // Re-export useAuth and context for backwards compatibility
@@ -69,7 +70,7 @@ function Wordmark({ className = "" }: { className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 select-none ${className}`}>
       <img
-        src="/symbol.png"
+        src={assetUrl("symbol.png")}
         alt="medilink"
         className="h-8 w-8 object-contain shrink-0 rounded-lg shadow-2xs"
         width={32}
